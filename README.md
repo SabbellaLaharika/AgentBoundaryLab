@@ -166,10 +166,10 @@ To prove that the Celesto boundary holds under adversarial conditions, we implem
 </p>
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': { 'actorBkg': '#1e293b', 'actorBorder': '#60a5fa', 'actorTextColor': '#ffffff', 'signalColor': '#94a3b8', 'signalTextColor': '#e2e8f0', 'noteBkgColor': '#0f172a', 'noteTextColor': '#e2e8f0', 'noteBorderColor': '#38bdf8' }}}%%
+%%{init: {'theme': 'base', 'themeVariables': { 'actorBkg': '#1e293b', 'actorBorder': '#3b82f6', 'actorTextColor': '#ffffff', 'actorLineColor': '#475569', 'signalColor': '#1e293b', 'signalTextColor': '#0f172a', 'labelBoxBkgColor': '#1e293b', 'labelBoxBorderColor': '#3b82f6', 'labelTextColor': '#ffffff', 'noteBkgColor': '#0f172a', 'noteTextColor': '#ffffff', 'noteBorderColor': '#38bdf8', 'sequenceNumberColor': '#ffffff' }}}%%
 sequenceDiagram
     autonumber
-    actor Attacker as Untrusted Agent Payload
+    participant Attacker as Untrusted Agent Payload
     participant Hook as Pre-Execution Safety Hook
     participant Audit as Command Audit Logger (logs/commands.jsonl)
     participant Guest as Celesto MicroVM Guest
