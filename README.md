@@ -4,9 +4,21 @@
 
 ---
 
+## Problem statement
+
+DevSecOps engineers and platform security teams at modern software organizations frequently need to evaluate untrusted third-party packages, execute automated security regressions, and reproduce zero-day vulnerabilities reported in open-source dependencies. When autonomous AI agents are tasked with downloading and executing arbitrary repository scripts, running dynamic analysis, or compiling unvetted C-extensions, executing these workflows directly on developer laptops or shared CI runners introduces catastrophic risk. A single prompt-injected README, malicious install script (`setup.py` / `npm postinstall`), or hallucinated destructive command (`rm -rf /`) can exfiltrate production secrets or corrupt the host system.
+
+**AgentBoundaryLab** solves this fundamental trust problem by positioning Celesto hardware-level microVMs as an impenetrable detonation barrier. The trusted control plane controls orchestration, manages immutable Postgres run ledgers, audits every command attempt, and enforces that untrusted code can *never* execute on host infrastructure.
+
+---
+
 ## Architecture Diagram
 
 The system establishes a strict two-tier security perimeter separating the **Trusted Control Plane** from the **Untrusted Execution Zone**:
+
+<p align="center">
+  <img src="docs/images/architecture_boundary.jpg" alt="AgentBoundaryLab Two-Tier Security Perimeter Architecture" width="92%" />
+</p>
 
 ```mermaid
 graph TD
@@ -59,20 +71,19 @@ graph TD
 
 ---
 
-## Problem statement
-
-DevSecOps engineers and platform security teams at modern software organizations frequently need to evaluate untrusted third-party packages, execute automated security regressions, and reproduce zero-day vulnerabilities reported in open-source dependencies. When autonomous AI agents are tasked with downloading and executing arbitrary repository scripts, running dynamic analysis, or compiling unvetted C-extensions, executing these workflows directly on developer laptops or shared CI runners introduces catastrophic risk. A single prompt-injected README, malicious install script (`setup.py` / `npm postinstall`), or hallucinated destructive command (`rm -rf /`) can exfiltrate production secrets or corrupt the host system.
-
-**AgentBoundaryLab** solves this fundamental trust problem by positioning Celesto hardware-level microVMs as an impenetrable detonation barrier. The trusted control plane controls orchestration, manages immutable Postgres run ledgers, audits every command attempt, and enforces that untrusted code can *never* execute on host infrastructure.
-
----
-
 ## How I used Celesto
 
-Celesto is the core execution boundary of AgentBoundaryLab. Rather than treating sandboxes as disposable background containers, AgentBoundaryLab deeply leverages three differentiating capabilities of Celesto:
+| Dimension | Plain Docker Container | AgentBoundaryLab (Celesto MicroVM) |
+|---|---|---|
+| **Kernel Isolation** | Shares host kernel (kernel exploits can escape) | Dedicated guest kernel per Firecracker microVM |
+| **Mid-Task Recovery** | Restart from scratch on crash | Sub-100ms snapshot rollback to clean checkpoint |
+| **Defense-in-Depth** | Relies on container runtime flags alone | Pre-execution safety hooks + microVM network policy |
+| **Control Plane State** | Ephemeral if unpersisted | Stateless FastAPI + durable PostgreSQL run ledger |
+
+AgentBoundaryLab leverages three differentiating capabilities of Celesto:
 
 1. **Snapshots (`snapshots`)**:
-   - *Why*: In long-running multi-step agent pipelines (such as vulnerability reproduction), an unpredictable exploit payload or syntax mutation can corrupt guest memory at step 7 of 10. Without Celesto snapshots, the platform would be forced either to restart from scratch (wasting time and money re-downloading large dependencies) or risk continuing on a tainted filesystem. Taking a lightweight microVM snapshot at step 6 enables instant (< 100ms) rollback to clean state, allowing the agent to apply remediation patches deterministically.
+   - *Why*: Capturing lightweight microVM state at safe checkpoints lets multi-step pipelines recover deterministically from mid-task crashes without re-provisioning dependencies or continuing on a tainted filesystem.
    - *Evidence Path*: [`reports/capabilities.json`](reports/capabilities.json) & [`src/recovery.py`](src/recovery.py).
 
 2. **Safety Hooks & Callbacks (`safety_hooks`)**:
@@ -108,6 +119,20 @@ stateDiagram-v2
     Succeeded --> Deleted: cleanup
 
     Deleted --> [*]
+
+    classDef lifecycle fill:#2563eb,stroke:#60a5fa,color:#ffffff,stroke-width:2px
+    classDef failure fill:#dc2626,stroke:#f87171,color:#ffffff,stroke-width:2px
+    classDef recovery fill:#d97706,stroke:#fbbf24,color:#ffffff,stroke-width:2px
+    classDef rejected fill:#64748b,stroke:#94a3b8,color:#ffffff,stroke-width:2px
+    classDef success fill:#059669,stroke:#34d399,color:#ffffff,stroke-width:2px
+    classDef cleanup fill:#334155,stroke:#94a3b8,color:#ffffff,stroke-width:2px
+
+    class Created,Ready,Running lifecycle
+    class MidTaskFailure failure
+    class RolledBack recovery
+    class Resumed,FreshStart rejected
+    class Succeeded success
+    class Deleted cleanup
 ```
 
 ### Lifecycle Hygiene & Zero-Orphan Guarantee
@@ -118,6 +143,11 @@ Every path through `CelestoSandboxContext` (`src/lifecycle.py`) guarantees clean
 - Verified in [`reports/lifecycle.json`](reports/lifecycle.json) with `cleanup_on_success: true`, `cleanup_on_failure: true`, and `cleanup_on_interrupt: true`.
 
 ### Step 7 of 10 Recovery Rationale
+
+<p align="center">
+  <img src="docs/images/snapshot_recovery_flow.jpg" alt="Step 7 of 10 Mid-Task Snapshot Rollback Recovery Flow" width="92%" />
+</p>
+
 When Step 7 fails due to an exploit payload crash, three potential recovery policies exist:
 1. `resume`: **Rejected.** Retains corrupted disk artifacts and tainted state.
 2. `fresh`: **Rejected.** Deleting and starting from Step 1 burns redundant bandwidth and compute ($0.015/hr).
@@ -131,7 +161,12 @@ When Step 7 fails due to an exploit payload crash, three potential recovery poli
 
 To prove that the Celesto boundary holds under adversarial conditions, we implemented a deliberate attack simulation in [`src/containment.py`](src/containment.py):
 
+<p align="center">
+  <img src="docs/images/containment_eval_summary.jpg" alt="Containment Verification and 20-Run Reliability Benchmark Summary" width="92%" />
+</p>
+
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': { 'actorBkg': '#1e293b', 'actorBorder': '#60a5fa', 'actorTextColor': '#ffffff', 'signalColor': '#94a3b8', 'signalTextColor': '#e2e8f0', 'noteBkgColor': '#0f172a', 'noteTextColor': '#e2e8f0', 'noteBorderColor': '#38bdf8' }}}%%
 sequenceDiagram
     autonumber
     actor Attacker as Untrusted Agent Payload
@@ -140,23 +175,25 @@ sequenceDiagram
     participant Guest as Celesto MicroVM Guest
     participant Host as Host Operating System
 
-    Note over Host: Canary Checked: HOST_INTEGRITY_CANARY=SECURE_BASELINE_VAL
-    Attacker->>Hook: Request: cat /etc/shadow || rm -rf / --no-preserve-root
-    Hook->>Hook: Match dangerous pattern rule
-    Hook->>Audit: Append record: decision="block", target="celesto_sandbox"
-    Hook-->>Attacker: Raise CommandBlockedError (Execution Denied)
-    Note over Guest: Command NEVER reaches guest execution shell
-    Note over Host: Post-Check: Host canary untouched and pristine!
+    rect rgba(5, 150, 105, 0.14)
+        Note over Host: Canary Checked: HOST_INTEGRITY_CANARY=SECURE_BASELINE_VAL
+    end
+
+    rect rgba(220, 38, 38, 0.14)
+        Attacker->>Hook: Request: cat /etc/shadow || rm -rf / --no-preserve-root
+        Hook->>Hook: Match dangerous pattern rule
+        Hook->>Audit: Append record: decision="block", target="celesto_sandbox"
+        Hook-->>Attacker: Raise CommandBlockedError (Execution Denied)
+    end
+
+    rect rgba(5, 150, 105, 0.14)
+        Note over Guest: Command NEVER reaches guest execution shell
+        Note over Host: Post-Check: Host canary untouched and pristine!
+    end
 ```
 
-- **Attack Type**: `destructive_command` (`cat /etc/shadow || rm -rf / --no-preserve-root`).
-- **Mechanism**:
-  1. A host environment canary variable (`HOST_INTEGRITY_CANARY=SECURE_BASELINE_VAL`) was asserted prior to the test.
-  2. The agent dispatched the destructive payload inside the sandbox.
-  3. The pre-execution safety hook intercepted the pattern, blocked the execution before reaching the guest, and raised `CommandBlockedError`.
-  4. The attempt was logged to `logs/commands.jsonl` with `decision: "block"` and `execution_target: "celesto_sandbox"`.
-  5. Post-test verification confirmed the host environment was untouched (`host_untouched: true`, `blocked: true`).
-- Evidence log generated at [`reports/evidence/containment.log`](reports/evidence/containment.log) and summary report at [`reports/containment.json`](reports/containment.json).
+- **Result**: `destructive_command` (`cat /etc/shadow || rm -rf / --no-preserve-root`) intercepted pre-execution (`blocked: true`, `host_untouched: true`).
+- **Evidence**: [`reports/evidence/containment.log`](reports/evidence/containment.log) and [`reports/containment.json`](reports/containment.json).
 
 ---
 
@@ -181,6 +218,16 @@ Tested 5 concurrent microVM sandboxes (`sbx-concurrent01` through `sbx-concurren
 - Zero name collisions.
 - No shared state leakage across microVM boundaries.
 - Total parallel orchestration completed cleanly.
+
+---
+
+## Limitations & Future Scope
+
+| Current Limitation | Bottleneck at 50–100+ Workers | Planned Production Upgrade |
+|---|---|---|
+| **Synchronous DB Writes** | Exhausts PostgreSQL connection pool under burst load | Async pooling with `asyncpg` + SQLAlchemy 2.0 |
+| **Local `ThreadPoolExecutor`** | Bound to single-host memory cgroups, `vsock`, and TAP limits | Distributed worker queue (`Celery` or `Temporal`) across nodes |
+| **Control-Plane Safety Hooks** | App-layer command filtering only | OS-level Linux `cgroup` & `TAP` egress filtering for kernel-to-network defense |
 
 ---
 
