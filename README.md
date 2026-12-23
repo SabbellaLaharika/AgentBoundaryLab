@@ -4,6 +4,12 @@
 
 ---
 
+## 🎥 Project Demo
+
+[![Watch the AgentBoundaryLab Demo on YouTube](https://img.youtube.com/vi/jAiozbb_ayI/maxresdefault.jpg)](https://youtu.be/jAiozbb_ayI)
+
+---
+
 ## Problem statement
 
 DevSecOps engineers and platform security teams at modern software organizations frequently need to evaluate untrusted third-party packages, execute automated security regressions, and reproduce zero-day vulnerabilities reported in open-source dependencies. When autonomous AI agents are tasked with downloading and executing arbitrary repository scripts, running dynamic analysis, or compiling unvetted C-extensions, executing these workflows directly on developer laptops or shared CI runners introduces catastrophic risk. A single prompt-injected README, malicious install script (`setup.py` / `npm postinstall`), or hallucinated destructive command (`rm -rf /`) can exfiltrate production secrets or corrupt the host system.
